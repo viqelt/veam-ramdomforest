@@ -1235,7 +1235,7 @@ footer {
         </tr>
         <tr>
           <td class="td-dim">Accuracy</td>
-          <td class="td-green">~95% measurable<span class="win-tag win-g">Quantifiable</span></td>
+          <td class="td-green" id="rfAccCell">Not yet run — click "Run Random Forest"</td>
           <td class="td-violet" id="groqAccCell">Not yet run — click "Run Groq AI Analysis"</td>
         </tr>
         <tr>
@@ -1293,39 +1293,10 @@ footer {
 
     <!-- Accuracy Bars -->
     <div class="acc-section">
-      <div class="acc-section-title">RF Per-Appliance Accuracy · Python sklearn · DSUAL</div>
-      <div class="acc-row">
-        <div class="acc-lbl">Overall</div>
-        <div class="acc-track"><div class="acc-fill" style="width:95%;background:var(--green);"></div></div>
-        <div class="acc-pct" style="color:var(--green);">~95%</div>
-      </div>
-      <div class="acc-row">
-        <div class="acc-lbl">Inc. Lamp</div>
-        <div class="acc-track"><div class="acc-fill" style="width:97%;background:var(--green);"></div></div>
-        <div class="acc-pct" style="color:var(--green);">~97%</div>
-      </div>
-      <div class="acc-row">
-        <div class="acc-lbl">LED Lamp</div>
-        <div class="acc-track"><div class="acc-fill" style="width:93%;background:var(--cyan);"></div></div>
-        <div class="acc-pct" style="color:var(--cyan);">~93%</div>
-      </div>
-      <div class="acc-row">
-        <div class="acc-lbl">Fan</div>
-        <div class="acc-track"><div class="acc-fill" style="width:96%;background:var(--cyan);"></div></div>
-        <div class="acc-pct" style="color:var(--cyan);">~96%</div>
-      </div>
-      <div class="acc-row">
-        <div class="acc-lbl">Laptop</div>
-        <div class="acc-track"><div class="acc-fill" style="width:94%;background:var(--cyan);"></div></div>
-        <div class="acc-pct" style="color:var(--cyan);">~94%</div>
-      </div>
-      <div class="acc-row">
-        <div class="acc-lbl">Fryer</div>
-        <div class="acc-track"><div class="acc-fill" style="width:92%;background:var(--amber);"></div></div>
-        <div class="acc-pct" style="color:var(--amber);">~92%</div>
-      </div>
+      <div class="acc-section-title">RF Per-Appliance Recall · in-browser JS · DSUAL test set</div>
+      <div id="rfAccBars"><div style="font-size:11px;color:var(--text3);">Run Random Forest to compute these values from the test set.</div></div>
       <div style="margin-top:10px;font-family:var(--mono);font-size:10px;color:var(--text3);">
-        n_estimators=100 · random_state=42 · features: voltage, current, power, frequency, pf
+        n_estimators=100 · max_depth=8 · seed=42 · features: voltage, current, power, frequency, pf
       </div>
     </div>
   </div>
@@ -1951,11 +1922,24 @@ function metricsBlock(title, sub, m, accent) {
     ${renderMetricsTable(m)}`;
 }
 
+function updateAcademicAccuracy(mRF) {
+  const col = v => v >= .90 ? 'var(--green)' : v >= .75 ? 'var(--amber)' : 'var(--red)';
+  const cell = document.getElementById('rfAccCell');
+  if (cell) cell.innerHTML = `${(mRF.accuracy*100).toFixed(2)}% accuracy · ${(mRF.macro.f1*100).toFixed(2)}% macro F1 (n=${mRF.N})<span class="win-tag win-g">Measured</span>`;
+  const row = (lbl, v) => `<div class="acc-row"><div class="acc-lbl">${lbl}</div>
+    <div class="acc-track"><div class="acc-fill" style="width:${(v*100).toFixed(1)}%;background:${col(v)};"></div></div>
+    <div class="acc-pct" style="color:${col(v)};">${(v*100).toFixed(1)}%</div></div>`;
+  const short = {'Incandescent Lamp':'Inc. Lamp'};
+  const box = document.getElementById('rfAccBars');
+  if (box) box.innerHTML = row('Overall', mRF.accuracy) + mRF.labels.map(l => row(short[l]||l, mRF.per[l].recall)).join('');
+}
+
 function renderMetricsCard() {
   if (!rfTestPredictions.length) return;
   const card = document.getElementById('metricsCard');
   const testY = VEAM_TEST.map(r => r.label);
   const mRF = computeMetrics(testY, rfTestPredictions);
+  updateAcademicAccuracy(mRF);
   let html = metricsBlock('🌲 Random Forest — full test set', `n = ${mRF.N} readings (20% stratified hold-out)`, mRF, 'green');
 
   if (groqEval) {
