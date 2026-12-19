@@ -987,6 +987,27 @@ footer {
 .card:nth-child(2) { animation-delay: .1s; }
 .card:nth-child(3) { animation-delay: .15s; }
 .card:nth-child(4) { animation-delay: .2s; }
+
+/* ── Classification metrics (Confusion Matrix + F1) ── */
+.cm-wrap { overflow-x:auto; margin:8px 0 6px; }
+.cm-table { border-collapse:separate; border-spacing:3px; width:100%; min-width:420px; font-family:var(--mono); font-size:11px; }
+.cm-table th { color:var(--text2); font-weight:700; padding:6px 4px; font-size:10px; text-align:center; }
+.cm-table th.cm-row { text-align:right; padding-right:8px; white-space:nowrap; }
+.cm-table td { text-align:center; padding:10px 4px; border-radius:6px; color:var(--text); font-weight:700; }
+.cm-axis { font-family:var(--mono); font-size:9px; color:var(--text3); letter-spacing:.5px; text-align:center; margin:2px 0 10px; }
+.m-table { width:100%; border-collapse:collapse; font-family:var(--mono); font-size:11px; margin-top:6px; }
+.m-table th { color:var(--text3); font-size:9px; letter-spacing:.5px; text-transform:uppercase; padding:6px 6px; text-align:right; border-bottom:1px solid var(--border2); }
+.m-table th:first-child, .m-table td:first-child { text-align:left; }
+.m-table td { padding:7px 6px; text-align:right; border-bottom:1px solid var(--border); color:var(--text2); }
+.m-table tr.m-sum td { color:var(--text); font-weight:700; }
+.m-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin:18px 0 4px; }
+.m-head:first-child { margin-top:0; }
+.m-title { font-family:var(--display); font-size:13px; font-weight:800; }
+.m-note { font-size:10px; color:var(--text3); line-height:1.6; margin-top:8px; }
+.m-kpis { display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 4px; }
+.m-kpi { flex:1; min-width:90px; background:var(--surface2); border:1px solid var(--border); border-radius:var(--r-sm); padding:8px 10px; text-align:center; }
+.m-kpi b { display:block; font-family:var(--display); font-size:15px; }
+.m-kpi span { font-size:9px; color:var(--text3); letter-spacing:.5px; text-transform:uppercase; }
 </style>
 </head>
 <body>
@@ -1172,6 +1193,18 @@ footer {
     </div>
     <div id="winnerDiv"></div>
   </div>
+</div>
+
+<!-- CLASSIFICATION METRICS -->
+<div class="card" id="metricsCard" style="display:none;">
+  <div class="card-head">
+    <div class="card-icon" style="background:var(--cyan-dim);">🎯</div>
+    <div class="card-meta">
+      <div class="card-title">Confusion Matrix &amp; F1-score</div>
+      <div class="card-sub">Per-class precision, recall and F1 · rows = true class, columns = predicted class</div>
+    </div>
+  </div>
+  <div class="card-body" id="metricsBody"></div>
 </div>
 
 <!-- ACADEMIC COMPARISON -->
@@ -1598,6 +1631,7 @@ function renderRFResults(dist, total, classCorrect, classTotal) {
   requestAnimationFrame(() => {
     document.querySelectorAll('.bar-fill[data-t]').forEach(el => el.style.width = el.dataset.t+'%');
   });
+  renderMetricsCard();
 }
 
 // ═══════════════════════════════════
@@ -1717,6 +1751,12 @@ Reply ONLY with a JSON array, no extra text, no markdown. Include EXACTLY one ob
 
       renderGroqResults(results, groqAccuracy, rfSampleAccuracy);
       if (hasRF) {
+        groqEval = {
+          yTrue: results.map(x => x.trueName),
+          groqPred: results.map(x => x.predictedName),
+          rfPred: results.map(x => x.rfPredictedName),
+        };
+        renderMetricsCard();
         renderSideBySide(results, null, groqAccuracy, rfSampleAccuracy);
       } else {
         setLog(`Done — ${(groqAccuracy*100).toFixed(1)}% accuracy. Run Random Forest too for a side-by-side comparison.`, 'ok', 'groqLog');
@@ -1828,6 +1868,108 @@ function renderSideBySide(results, rawText, groqAcc, rfSampleAcc) {
   } else {
     document.getElementById('groqSbs').innerHTML = `<div style="font-size:11px;color:var(--text2);line-height:1.7;">${(rawText||'').substring(0,300)}</div>`;
   }
+}
+
+// ═══════════════════════════════════
+// CLASSIFICATION METRICS: Confusion Matrix, Precision / Recall / F1
+// ═══════════════════════════════════
+let groqEval = null; // { yTrue, groqPred, rfPred } on the stratified Groq sample
+
+function computeMetrics(yTrue, yPred) {
+  const labels = Object.keys(APPLIANCES);
+  const extra = [...new Set(yPred.filter(p => !labels.includes(p)))]; // e.g. "Unknown" from the LLM
+  const cols = [...labels, ...extra];
+  const cm = {};
+  labels.forEach(t => { cm[t] = {}; cols.forEach(c => cm[t][c] = 0); });
+  yTrue.forEach((t, i) => { cm[t][yPred[i]]++; });
+  const per = {};
+  let sumP = 0, sumR = 0, sumF = 0, wF = 0, wP = 0, wR = 0, N = 0, correct = 0;
+  labels.forEach(l => {
+    const tp = cm[l][l];
+    const support = cols.reduce((a, c) => a + cm[l][c], 0);
+    const predicted = labels.reduce((a, t) => a + cm[t][l], 0);
+    const precision = predicted ? tp / predicted : 0;
+    const recall = support ? tp / support : 0;
+    const f1 = (precision + recall) ? 2 * precision * recall / (precision + recall) : 0;
+    per[l] = { tp, support, predicted, precision, recall, f1 };
+    sumP += precision; sumR += recall; sumF += f1;
+    wP += precision * support; wR += recall * support; wF += f1 * support;
+    N += support; correct += tp;
+  });
+  const k = labels.length;
+  return {
+    labels, cols, cm, per, N,
+    accuracy: correct / N,
+    macro: { precision: sumP / k, recall: sumR / k, f1: sumF / k },
+    weighted: { precision: wP / N, recall: wR / N, f1: wF / N },
+  };
+}
+
+function renderCM(m, accent) {
+  const rgb = accent === 'green' ? '74,222,128' : '167,139,250';
+  const bad = '248,113,113';
+  const head = m.cols.map(c => `<th>${(APPLIANCES[c]||{icon:'❔'}).icon}<br>${c}</th>`).join('');
+  const rows = m.labels.map(t => {
+    const rowSum = m.cols.reduce((a, c) => a + m.cm[t][c], 0) || 1;
+    const cells = m.cols.map(c => {
+      const v = m.cm[t][c], frac = v / rowSum;
+      const diag = t === c;
+      const bg = diag ? `rgba(${rgb},${(0.12 + frac * 0.6).toFixed(2)})`
+                      : v ? `rgba(${bad},${(0.15 + Math.min(frac * 2.5, 0.6)).toFixed(2)})` : 'var(--surface2)';
+      return `<td style="background:${bg};" title="${t} → ${c}: ${v} (${(frac*100).toFixed(1)}% of ${t})">${v}</td>`;
+    }).join('');
+    return `<tr><th class="cm-row">${(APPLIANCES[t]||{}).icon||''} ${t}</th>${cells}</tr>`;
+  }).join('');
+  return `<div class="cm-wrap"><table class="cm-table"><thead><tr><th></th>${head}</tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="cm-axis">ROWS = TRUE CLASS · COLUMNS = PREDICTED CLASS · DIAGONAL = CORRECT</div>`;
+}
+
+function renderMetricsTable(m) {
+  const pc = v => (v * 100).toFixed(1) + '%';
+  const rows = m.labels.map(l => {
+    const r = m.per[l];
+    return `<tr><td>${(APPLIANCES[l]||{}).icon||''} ${l}</td><td>${pc(r.precision)}</td><td>${pc(r.recall)}</td><td>${pc(r.f1)}</td><td>${r.support}</td></tr>`;
+  }).join('');
+  return `<table class="m-table"><thead><tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th></tr></thead><tbody>
+    ${rows}
+    <tr class="m-sum"><td>Macro avg</td><td>${pc(m.macro.precision)}</td><td>${pc(m.macro.recall)}</td><td>${pc(m.macro.f1)}</td><td>${m.N}</td></tr>
+    <tr class="m-sum"><td>Weighted avg</td><td>${pc(m.weighted.precision)}</td><td>${pc(m.weighted.recall)}</td><td>${pc(m.weighted.f1)}</td><td>${m.N}</td></tr>
+  </tbody></table>`;
+}
+
+function metricsBlock(title, sub, m, accent) {
+  const col = accent === 'green' ? 'var(--green)' : 'var(--violet)';
+  return `
+    <div class="m-head"><span class="m-title" style="color:${col};">${title}</span>
+      <span style="font-size:10px;color:var(--text3);">${sub}</span></div>
+    <div class="m-kpis">
+      <div class="m-kpi"><b style="color:${col};">${(m.accuracy*100).toFixed(2)}%</b><span>Accuracy</span></div>
+      <div class="m-kpi"><b style="color:${col};">${(m.macro.f1*100).toFixed(2)}%</b><span>Macro F1</span></div>
+      <div class="m-kpi"><b style="color:${col};">${(m.weighted.f1*100).toFixed(2)}%</b><span>Weighted F1</span></div>
+    </div>
+    ${renderCM(m, accent)}
+    ${renderMetricsTable(m)}`;
+}
+
+function renderMetricsCard() {
+  if (!rfTestPredictions.length) return;
+  const card = document.getElementById('metricsCard');
+  const testY = VEAM_TEST.map(r => r.label);
+  const mRF = computeMetrics(testY, rfTestPredictions);
+  let html = metricsBlock('🌲 Random Forest — full test set', `n = ${mRF.N} readings (20% stratified hold-out)`, mRF, 'green');
+
+  if (groqEval) {
+    const mRFs = computeMetrics(groqEval.yTrue, groqEval.rfPred);
+    const mG = computeMetrics(groqEval.yTrue, groqEval.groqPred);
+    html += `<hr style="border:none;border-top:1px solid var(--border2);margin:22px 0 0;">`;
+    html += metricsBlock('🌲 Random Forest — Groq sample', `n = ${mRFs.N} · same readings as Groq`, mRFs, 'green');
+    html += metricsBlock('🤖 Groq AI — stratified sample', `n = ${mG.N} · zero-shot`, mG, 'violet');
+    html += `<div class="m-note">Precision = TP / (TP + FP) · Recall = TP / (TP + FN) · F1 = 2·P·R / (P + R). Macro F1 is the unweighted mean over the 5 classes; weighted F1 weights each class by its support. The Groq sample is small (n = ${mG.N}, ${mG.N/5} per class), so its per-class figures carry wide uncertainty and should be read as indicative only.</div>`;
+  } else {
+    html += `<div class="m-note">Run Groq AI to add its confusion matrix and F1-scores on the same stratified sample, next to the Random Forest.</div>`;
+  }
+  document.getElementById('metricsBody').innerHTML = html;
+  card.style.display = 'block';
 }
 
 // ═══════════════════════════════════
